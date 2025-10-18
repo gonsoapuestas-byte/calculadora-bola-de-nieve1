@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Calculadora Bola de Nieve — Salir de Deudas</title>
+  <style>
+    body{font-family:Inter,system-ui,Arial,Helvetica,sans-serif;max-width:1000px;margin:20px auto;padding:20px;color:#0f172a;background:#f8fafc}
+    h1{font-size:20px;margin-bottom:6px}
+    p.lead{color:#334155;margin-top:0;margin-bottom:12px}
+    .card{background:white;border-radius:10px;padding:14px;box-shadow:0 6px 18px rgba(2,6,23,0.06);margin-bottom:12px}
+    label{display:block;font-size:13px;color:#334155;margin-top:6px}
+    input[type="text"], input[type="number"]{width:100%;padding:8px;border:1px solid #e2e8f0;border-radius:6px}
+    .grid{display:flex;gap:10px;flex-wrap:wrap}
+    .col{flex:1;min-width:140px}
+    button{background:#0ea5a2;color:white;border:none;padding:8px 12px;border-radius:8px;cursor:pointer}
+    button.ghost{background:transparent;color:#0f172a;border:1px solid #e2e8f0}
+    table{width:100%;border-collapse:collapse;font-size:13px}
+    th,td{padding:8px;border-bottom:1px solid #eef2f7;text-align:left}
+    .small{font-size:12px;color:#475569}
+    .actions{display:flex;gap:8px;align-items:center}
+    .badge{display:inline-block;padding:6px 10px;background:#f1f5f9;border-radius:999px;font-weight:600;color:#0f172a}
+    .center{text-align:center}
+    .muted{color:#64748b;font-size:13px}
+    .note{font-size:13px;color:#475569}
+    @media(max-width:700px){.grid{flex-direction:column}}
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <h1>Calculadora — Método Bola de Nieve</h1>
+  <p class="lead">Sencilla, clara y explícita. Añade tus deudas, define un pago extra mensual y pulsa <strong>Simular</strong> para ver mes a mes cómo se reduce tu deuda usando el método bola de nieve.</p>
+
+  <div class="card" id="inputCard">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div>
+        <strong>Introduce tus deudas</strong>
+        <div class="small muted">Ordena y muestra la simulación con el método bola de nieve (pagar la deuda más pequeña primero).</div>
+      </div>
+      <div class="actions">
+        <button id="addDebtBtn">+ Añadir deuda</button>
+        <button id="resetBtn" class="ghost">Limpiar</button>
+      </div>
+    </div>
+
+    <div id="debtsList" style="margin-top:12px"></div>
+
+    <div style="margin-top:12px" class="grid">
+      <div class="col">
+        <label>Pago extra mensual (€)</label>
+        <input id="extraPayment" type="number" min="0" value="100" step="1">
+        <div class="small muted">Cantidad que puedes añadir además de los pagos mínimos</div>
+      </div>
+      <div class="col">
+        <label>Periodo de visualización (meses)</label>
+        <input id="maxMonths" type="number" min="6" value="60" step="1">
+        <div class="small muted">Cuántos meses mostrar en la tabla/gráfica</div>
+      </div>
+      <div style="align-self:end">
+        <button id="simulateBtn">Simular</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" id="resultsCard" style="display:none">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div>
+        <strong>Resultados</strong>
+        <div class="small muted">Tabla mensual con pagos y saldos; gráfica del saldo total.</div>
+      </div>
+      <div class="actions">
+        <button id="exportCSV">Exportar CSV</button>
+        <button id="downloadHTML" class="ghost">Descargar archivo</button>
+      </div>
+    </div>
+
+    <div style="margin-top:12px">
+      <div class="badge" id="summaryBadge">—</div>
+    </div>
+
+    <div style="margin-top:12px;display:flex;gap:12px;flex-wrap:wrap">
+      <div style="flex:1;min-width:300px">
+        <canvas id="chart" height="200"></canvas>
+      </div>
+      <div style="flex:1;min-width:300px">
+        <div style="max-height:340px;overflow:auto">
+          <table id="scheduleTable">
+            <thead><tr><th>Mes</th><th>Pagos totales (€)</th><th>Saldo total (€)</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div style="margin-top:12px" class="note">Nota: esta simulación aplica intereses mensuales calculados a partir del APR ingresado. Es orientativa; redondeos y condiciones bancarias reales pueden variar.</div>
+  </div>
+
+  <script>
+    // Lógica de la calculadora (client-side)
+    const debtsListEl = document.getElementById('debtsList');
+    const addDebtBtn = document.getElementById('addDebtBtn');
+    const simulateBtn = document.getElementById('simulateBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const extraPaymentEl = document.getElementById('extraPayment');
+    const resultsCard = document.getElementById('resultsCard');
+    const scheduleTableBody = document.querySelector('#scheduleTable tbody');
+    const summaryBadge = document.getElementById('summaryBadge');
+    const exportCSVbtn = document.getElementById('exportCSV');
+    const downloadHTMLbtn = document.getElementById('downloadHTML');
+    const maxMonthsEl = document.getElementById('maxMonths');
+
+    let debts = [
+      {id:1, name:'Tarjeta A', balance:1200, apr:19.99, minPayment:40},
+      {id:2, name:'Préstamo B', balance:5800, apr:5.5, minPayment:120},
+      {id:3, name:'Línea C', balance:450, apr:14.0, minPayment:25},
+    ];
+    let nextId = 4;
+    let chartInstance = null;
+
+    function renderDebts(){
+      debtsListEl.innerHTML = '';
+      debts.forEach(d => {
+        const row = document.createElement('div');
+        row.className = 'card';
+        row.style.display = 'flex';
+        row.style.gap = '8px';
+        row.style.alignItems = 'center';
+        row.style.marginBottom = '8px';
+        row.innerHTML = `
+          <div style="flex:1">
+            <label>Nombre</label>
+            <input data-id="${d.id}" data-key="name" type="text" value="${escapeHtml(d.name)}">
+          </div>
+          <div style="width:130px">
+            <label>Saldo (€)</label>
+            <input data-id="${d.id}" data-key="balance" type="number" min="0" step="0.01" value="${d.balance}">
+          </div>
+          <div style="width:110px">
+            <label>APR %</label>
+            <input data-id="${d.id}" data-key="apr" type="number" min="0" step="0.01" value="${d.apr}">
+          </div>
+          <div style="width:140px">
+            <label>Pago mínimo (€)</label>
+            <input data-id="${d.id}" data-key="minPayment" type="number" min="0" step="0.01" value="${d.minPayment}">
+          </div>
+          <div style="width:80px;align-self:end">
+            <button data-action="remove" data-id="${d.id}" class="ghost">Eliminar</button>
+          </div>
+        `;
+        debtsListEl.appendChild(row);
+      });
+      // attach listeners
+      debtsListEl.querySelectorAll('input').forEach(inp => {
+        inp.addEventListener('input', (e) => {
+          const id = Number(e.target.getAttribute('data-id'));
+          const key = e.target.getAttribute('data-key');
+          const val = key==='name' ? e.target.value : Number(e.target.value || 0);
+          const item = debts.find(x=>x.id===id);
+          if(item){ item[key]=val; }
+        });
+      });
+      debtsListEl.querySelectorAll('button[data-action="remove"]').forEach(btn => {
+        btn.addEventListener('click', (e)=>{
+          const id = Number(btn.getAttribute('data-id'));
+          debts = debts.filter(x=>x.id!==id);
+          renderDebts();
+        });
+      });
+    }
+
+    function addDebt(){
+      debts.push({id:nextId++, name:`Deuda ${nextId}`, balance:0, apr:20, minPayment:0});
+      renderDebts();
+      window.scrollTo({top:document.body.scrollHeight, behavior:'smooth'});
+    }
+
+    addDebtBtn.addEventListener('click', addDebt);
+    resetBtn.addEventListener('click', ()=>{ debts = []; nextId=1; renderDebts(); resultsCard.style.display='none'; });
+    renderDebts();
+
+    function simulateSnowball(debtsInput, extraPayment){
+      // clone and sanitize
+      let sims = debtsInput.map(d=>({...d, balance: Number(d.balance)||0, apr: Number(d.apr)||0, minPayment: Number(d.minPayment)||0}))
+                         .filter(d=>d.balance>0);
+      const schedule = [];
+      const MAX_MONTHS = 600;
+      let month = 0;
+      while(sims.some(s=>s.balance>0.005) && month<MAX_MONTHS){
+        month++;
+        // 1) interest accrual
+        sims = sims.map(s=>{
+          if(s.balance<=0) return {...s, balance:0};
+          const monthlyRate = s.apr/100/12;
+          const interest = s.balance * monthlyRate;
+          return {...s, balance: s.balance + interest};
+        });
+        // 2) total available = sum of min payments for alive + extraPayment
+        let alive = sims.filter(s=>s.balance>0.005);
+        let totalMin = alive.reduce((acc,s)=>acc+Math.max(0, s.minPayment),0);
+        let available = Number((totalMin + (Number(extraPayment)||0)).toFixed(6));
+        const payments = {};
+        // pay minima
+        alive.forEach(s=>{
+          const pay = Math.min(s.minPayment, s.balance);
+          payments[s.id] = (payments[s.id]||0)+Number(pay.toFixed(2));
+          s.balance = Number((s.balance - pay).toFixed(2));
+          available = Number((available - pay).toFixed(2));
+        });
+        // allocate remainder to smallest balance
+        while(available>0.001 && sims.some(s=>s.balance>0.005)){
+          const targets = sims.filter(s=>s.balance>0.005).sort((a,b)=>a.balance-b.balance);
+          const target = targets[0];
+          const pay = Math.min(available, target.balance);
+          payments[target.id] = (payments[target.id]||0)+Number(pay.toFixed(2));
+          target.balance = Number((target.balance - pay).toFixed(2));
+          available = Number((available - pay).toFixed(2));
+        }
+        // record
+        const totalRemaining = sims.reduce((acc,s)=>acc+Number(s.balance),0);
+        schedule.push({
+          month,
+          payments,
+          balances: Object.fromEntries(sims.map(s=>[s.id, Number(s.balance.toFixed(2))])),
+          totalRemaining: Number(totalRemaining.toFixed(2))
+        });
+        if(sims.every(s=>s.balance<=0.005)) break;
+      }
+      return schedule;
+    }
+
+    function renderResults(schedule){
+      // summary
+      if(!schedule.length){
+        summaryBadge.textContent = 'No hay deudas activas';
+        resultsCard.style.display='block';
+        return;
+      }
+      const last = schedule[schedule.length-1];
+      summaryBadge.textContent = `Meses para saldar: ${schedule.length} · Saldo final ≈ ${last.totalRemaining.toFixed(2)} €`;
+      // table
+      scheduleTableBody.innerHTML='';
+      const maxRows = Number(maxMonthsEl.value) || schedule.length;
+      for(let i=0;i<Math.min(schedule.length,maxRows);i++){
+        const m=schedule[i];
+        const tr = document.createElement('tr');
+        const pagosTotal = Object.values(m.payments||{}).reduce((a,b)=>a+(Number(b)||0),0);
+        tr.innerHTML = `<td>M${m.month}</td><td>${pagosTotal.toFixed(2)}</td><td>${m.totalRemaining.toFixed(2)}</td>`;
+        scheduleTableBody.appendChild(tr);
+      }
+      // chart total balance over time
+      const labels = schedule.slice(0, maxRows).map(s=>`M${s.month}`);
+      const data = schedule.slice(0, maxRows).map(s=>s.totalRemaining);
+      const ctx = document.getElementById('chart').getContext('2d');
+      if(chartInstance) chartInstance.destroy();
+      chartInstance = new Chart(ctx, {
+        type: 'line',
+        data: { labels, datasets: [{ label: 'Saldo total (€)', data, fill:true, tension:0.2 }] },
+        options: { responsive:true, plugins:{legend:{display:false}} , scales:{y:{beginAtZero:true}} }
+      });
+      resultsCard.style.display='block';
+    }
+
+    simulateBtn.addEventListener('click', ()=>{
+      const extra = Number(extraPaymentEl.value)||0;
+      const prepared = debts.map(d=>({id:d.id,name:d.name,balance:Number(d.balance)||0,apr:Number(d.apr)||0,minPayment:Number(d.minPayment)||0}));
+      if(!prepared.length){ alert('Añade al menos una deuda con saldo > 0'); return; }
+      const schedule = simulateSnowball(prepared, extra);
+      renderResults(schedule);
+      // store last schedule for export
+      window._lastSchedule = schedule;
+      window._lastDebts = prepared;
+    });
+
+    exportCSVbtn.addEventListener('click', ()=>{
+      const schedule = window._lastSchedule;
+      const debtsArr = window._lastDebts || [];
+      if(!schedule || !schedule.length){ alert('Ejecuta la simulación primero'); return; }
+      const headers = ['Mes','Pagos totales','Saldo total', ...debtsArr.flatMap(d=>[`${d.name} - Pago`,`${d.name} - Saldo`])];
+      const rows = schedule.map(m=>{
+        const pagosTotal = Object.values(m.payments||{}).reduce((a,b)=>a+(Number(b)||0),0);
+        const debtPays = debtsArr.map(d=> (m.payments&&m.payments[d.id])? (m.payments[d.id].toFixed(2)) : '0.00');
+        const debtBals = debtsArr.map(d=> (m.balances&&m.balances[d.id]!==undefined)? (m.balances[d.id].toFixed(2)) : '0.00');
+        return [ `M${m.month}`, pagosTotal.toFixed(2), m.totalRemaining.toFixed(2), ...debtPays, ...debtBals ];
+      });
+      let csv = headers.join(',') + '\\n' + rows.map(r=> r.map(cell=>`"${String(cell).replace(/"/g,'""')}"`).join(',')).join('\\n');
+      const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'debt_snowball_schedule.csv'; a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    downloadHTMLbtn.addEventListener('click', ()=>{
+      const html = `<!doctype html>\\n${document.documentElement.outerHTML}`;
+      const blob = new Blob([html], {type:'text/html;charset=utf-8;'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'calculadora_bola_de_nieve.html'; a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    // small helper
+    function escapeHtml(str){ return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+    // Prefill example
+    // auto-simulate initial
+    setTimeout(()=>{ simulateBtn.click(); }, 500);
+  </script>
+</body>
+</html>
